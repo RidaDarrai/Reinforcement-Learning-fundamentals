@@ -17,7 +17,12 @@ Everything play.py can do without a real window gets pinned here
       series geometry, the toggle BUTTONS (click geometry +
       state), the lamp layout, the window shape, and the
       numeric telemetry feeding the plots and lamps
-      (15 cockpit checks in total).
+      - the PILOTS: SPACE cycles HUMAN -> GREEDY -> SAMPLED (the
+      window opens on HUMAN — your hands on the arrows), the
+      held-key flight map pinned with dicts, the HUD hint text
+      per pilot, the row_for() record contract, and the
+      FRESH-RANDOM-LANDSCAPE contract for every attempt
+      (20 cockpit checks in total).
 
     python test_play.py
 """
@@ -46,16 +51,20 @@ from play import (
     fresh_enabled, toggle_plot, plot_button_rect, plot_button_at,
     lamp_rect, fresh_history, fill_history, slid, series_points,
     draw, WINDOW_SIZE, FRAME_W, FRAME_H, TELE_W, BOTTOM_H,
+    # the pilots: HUMAN flies, brains replay; fresh worlds each try
+    KEY_MODES, MODE_NAMES, MODE_START, next_mode,
+    HUMAN_KEYS, human_action_from_held, hud_hint, row_for,
 )
 from agent import ActorCritic
 
 
 def test_keys_are_named_constants():
-    """The manual: R restart, S greedy/sampled, V charts, ESC out,
-    +/- playback speed, 1..6 graph toggles — as named module
-    constants, not magic numbers in the loop."""
+    """The manual: R restart, S brain-pilot toggle, SPACE pilots
+    cycle, V charts, ESC out, +/- speed, 1..6 graph toggles — as
+    named module constants, not magic numbers in the loop."""
     assert KEY_RESTART is pygame.K_r
     assert KEY_MODE is pygame.K_s
+    assert KEY_MODES is pygame.K_SPACE
     assert KEY_CHARTS is pygame.K_v
     assert KEY_QUIT is pygame.K_ESCAPE
     assert KEY_PLOT_TOGGLES == (pygame.K_1, pygame.K_2, pygame.K_3,
@@ -63,7 +72,89 @@ def test_keys_are_named_constants():
     assert pygame.K_EQUALS in KEY_SPEED_UP
     assert pygame.K_MINUS in KEY_SPEED_DOWN
     assert QUICK_EPISODES < 600, "the quick course stays quick"
-    print("  keys: R/S/V/ESC, 1..6 toggles, +/- speed — all consts")
+    print("  keys: R/S/SPACE/V/ESC, 1..6 toggles, +/- speed — consts")
+
+
+def test_pilot_modes_cycle():
+    """Three pilots, cycled by SPACE; the cockpit STARTS in HUMAN
+    (you test it yourself first); unknown modes scream."""
+    assert MODE_NAMES == ("HUMAN", "GREEDY", "SAMPLED")
+    assert MODE_START == "HUMAN", \
+        "the cockpit opens with YOUR hands on the controls"
+    assert next_mode("HUMAN") == "GREEDY"
+    assert next_mode("GREEDY") == "SAMPLED"
+    assert next_mode("SAMPLED") == "HUMAN", "the cycle closes"
+    try:
+        next_mode("CHAOS")
+    except ValueError as e:
+        assert "unknown pilot mode" in str(e)
+    else:
+        raise AssertionError("an unknown mode must scream")
+    print("  modes: HUMAN -> GREEDY -> SAMPLED, starts on HUMAN")
+
+
+def test_human_flight_controls():
+    """HUMAN's held-key map, pinned with PLAIN DICTS (frameless —
+    no real keyboard needed): UP = MAIN burn (gym's action 2),
+    LEFT/RIGHT = the side thrusters (1 / 3), nothing = free fall.
+    UP wins when panic hits, and the human's action NAMES in the
+    lamps are gym's REAL semantics."""
+    none = lambda: {k: 0 for k in
+                    (pygame.K_UP, pygame.K_LEFT, pygame.K_RIGHT)}
+    assert human_action_from_held(none()) == 0, "let go = IDLE"
+    up = none(); up[HUMAN_KEYS["up"]] = 1
+    left = none(); left[HUMAN_KEYS["left"]] = 1
+    right = none(); right[HUMAN_KEYS["right"]] = 1
+    assert human_action_from_held(up) == 2, "UP held = MAIN burn"
+    assert human_action_from_held(left) == 1, "LEFT held = LEFT"
+    assert human_action_from_held(right) == 3, "RIGHT held = RIGHT"
+    both = left; both[HUMAN_KEYS["up"]] = 1     # UP + LEFT: burn wins
+    assert human_action_from_held(both) == 2
+    print("  human keys: UP=MAIN(2), LEFT/RIGHT=(1,3), none=IDLE")
+
+
+def test_hud_hint_wordings():
+    """The HUD's bottom help line per pilot: the HUMAN flying hint
+    vs the playback hint with the speed in it."""
+    assert hud_hint("HUMAN") == "FLY: hold UP burn / LEFT RIGHT spin"
+    assert hud_hint("GREEDY", 1) == "playback 1.0x   [SPACE] pilots"
+    assert hud_hint("SAMPLED", 3) == "playback 4.0x   [SPACE] pilots"
+    print("  hint: 'FLY: hold UP burn...' for HUMAN, playback else")
+
+
+def test_row_for_contract():
+    """Row builder: ONE shape for every flight record (replays and
+    live HUMAN ticks alike) — HUD-renderable and plot/lamp-legal."""
+    from environment import LunarLanderEnv
+    w = LunarLanderEnv(seed=3)
+    state = w.reset()
+    row = row_for(state, w, "HUMAN", 0.0, "", 0)
+    w.close()
+    lines = hud_lines(row)                   # renders without '?'
+    assert not any("?missing" in line for line in lines), lines
+    assert row["mode"] == "HUMAN" and row["tick"] == 0
+    assert row["legL"] in (0, 1) and row["legR"] in (0, 1)
+    assert 0 <= row["action"] <= 3
+    print("  row_for: one record shape, HUD-clean, HUMAN-labeled")
+
+
+def test_fresh_random_landscapes():
+    """THE FRESH-LANDSCAPE FIX, pinned: seed=None attempts fly
+    FRESH RANDOM worlds (gym unseeded) — no two attempts are the
+    same terrain, which is what R must give (the old cockpit
+    replayed identical seeded episodes; that's the bug).
+    Pinned honestly: same seed replays, None varies."""
+    brain = ActorCritic(seed=2)
+    a1, r1, *_ = run_episode(brain, seed=None)
+    a2, r2, *_ = run_episode(brain, seed=None)
+    import numpy as np
+    assert not np.array_equal(a1[0], a2[0]), \
+        "two unseeded attempts drew the SAME terrain!"
+    # and the seeded contract still replays exactly (tests depend)
+    _, rows_b, *_ = run_episode(brain, seed=1)
+    _, rows_c, *_ = run_episode(brain, seed=1)
+    assert rows_b[0] == rows_c[0]           # spawn pose identical
+    print("  landscapes: seed=None fresh each attempt, seeds pin")
 
 
 def test_load_trained_agent_paths():
@@ -352,5 +443,10 @@ if __name__ == "__main__":
     test_rows_carry_the_numeric_channels()
     test_banner_words_and_colors()
     test_cockpit_draws_framelessly()
+    test_pilot_modes_cycle()
+    test_human_flight_controls()
+    test_hud_hint_wordings()
+    test_row_for_contract()
+    test_fresh_random_landscapes()
     print()
-    print("All 15 cockpit checks verified.")
+    print("All 20 cockpit checks verified.")

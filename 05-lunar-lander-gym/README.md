@@ -13,12 +13,13 @@ agent.py           THE BRAIN - episodic Actor-Critic: policy net +
                    value baseline, one gradient step per episode
 train.py           THE SCHOOL - the reference's loop, solve bar
                    and dials, + our diary/exams/diploma conventions
-play.py            THE COCKPIT - watch the TRAINED brain fly on
-                   gym's own rendering, HUD + six toggleable
-                   SLIDING telemetry graphs on the side
+play.py            THE COCKPIT - fly it YOURSELF in HUMAN mode
+                   (live physics, held arrows) or watch the TRAINED
+                   brain replay; six toggleable SLIDING telemetry
+                   graphs beside gym's own rendering
 visualize.py       THE REPORT CARD - learning curves + policy
                    slices from the diary
-test_*.py          the contracts, pinned by tests (43 checks)
+test_*.py          the contracts, pinned by tests (49 checks)
 ```
 
 ## Why TWO families of brain
@@ -56,20 +57,33 @@ python visualize.py    # the report card (or press V in play.py)
 python play.py         # the cockpit (screenshot: screenshots/cockpit.png)
 ```
 
-The cockpit manual: `R` restart, `S` greedy <-> sampled policy,
-`+`/`-` playback speed (0.5x..4x, 1.0x is real time), `1`..`6` or a
-mouse-click on a chip toggles each of the six telemetry graphs
-(x, y, vx, vy, tilt, leg contact), `V` opens the charts, `ESC` quits.
-Every graph is SLIDING ONLY — a rolling window of the last ~6 s
-(300 ticks) that travels with the replay; whole-run curves belong
-to `visualize.py`. The cockpit's colors are gym's own — sampled
-from a rendered `LunarLander-v3` frame and pinned by tests: black
-sky, white terrain, the lander's purple `(128, 102, 230)` (+ its
-darker outline `(77, 77, 128)`), the flags' yellow `(204, 204, 0)`,
-and the smoke plume's red `(255, 127, 127)` -> grey `(129, 129, 129)`
-fade. Note that this cockpit is a REPLAY player (04's real-time
-HUMAN/TRAINED modes stay 04's, by design: the world is gym's and
-the brain is the show).
+The cockpit manual: `SPACE` cycles the pilot — **HUMAN -> GREEDY ->
+SAMPLED** — and the window OPENS in HUMAN: you fly it yourself, live
+at gym's real 50 ticks/s. Hold the arrow keys: `UP` = main engine
+burn (gym's action 2), `LEFT`/`RIGHT` = the side thrusters (actions
+1 and 3), letting go = IDLE free fall. `R` starts a **fresh RANDOM
+landscape every time** (gym unseeded — new terrain and spawn each
+attempt; no two tests are ever the same world), `S` jumps to the
+brain pilots and toggles GREEDY <-> SAMPLED, `+`/`-` sets the speed
+(0.5x..4x; 1.0x is real time — HUMAN flight obeys it too), `1`..`6`
+or a mouse click on a chip toggles each of the six telemetry graphs
+(x, y, vx, vy, tilt, leg contact), `V` opens the charts, `ESC`
+quits. Every graph is SLIDING ONLY — a rolling window of the last
+~6 s (300 ticks) that travels with the flight; whole-run curves
+belong to `visualize.py`. The cockpit's colors are gym's own —
+sampled from a rendered `LunarLander-v3` frame and pinned by tests:
+black sky, white terrain, the lander's purple `(128, 102, 230)`
+(+ its darker outline `(77, 77, 128)`), the flags' yellow
+`(204, 204, 0)`, and the smoke plume's red `(255, 127, 127)` ->
+grey `(129, 129, 129)` fade.
+
+Note the two worlds' honesty notes: gym's arena is SMALL — its
+rendered viewport (600x400 px at SCALE=30) is only about **20 x
+13.3 meters**, and the spawn sits near the top of that frame, so
+every flight really is "landing from just above the pad". And the
+action button names follow **gym's real semantics** —
+0=IDLE, 1=LEFT, 2=MAIN, 3=RIGHT — pinned by a physics test (MAIN
+fights gravity, LEFT/RIGHT spin the hull opposite ways).
 
 ## Status
 

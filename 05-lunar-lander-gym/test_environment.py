@@ -201,14 +201,50 @@ def test_constants_mean_what_they_say():
     assert ENV_ID == "LunarLander-v3"
     assert OBS_DIM == 8 and N_ACTIONS == 4
     assert [ACTION_NAMES[a] for a in range(4)] == \
-        ["IDLE", "MAIN", "LEFT", "RIGHT"]
+        ["IDLE", "LEFT", "MAIN", "RIGHT"]   # gym's own action order
     assert DEATH_REASONS == \
         ("landed", "crashed", "out_of_bounds", "timeout")
-    print("  constants: env id, 8 dims, 4 actions, 4 endings")
+    print("  constants: env id, 8 dims, 4 actions, gym's names, "
+          "4 endings")
+
+
+def test_engines_mean_what_their_names_say():
+    """The action NAMES match the physics (gym's source can be
+    misread — this can never silently regress):
+
+        MAIN (action 2)    -> upward thrust (vy beats free fall)
+        LEFT (action 1)    -> spins the hull one way
+        RIGHT (action 3)   -> the OPPOSITE way
+        IDLE (action 0)    -> pure free fall
+
+    All four from the SAME spawn, six ticks, hand-measured signs.
+    """
+    def drip(action):
+        lander = LunarLanderEnv(seed=11)
+        start = lander.reset()
+        for _ in range(6):
+            end, _reward, done, _info = lander.step(action)
+            if done:
+                break
+        lander.close()
+        # deltas of the angle channel [4] and the vy channel [3]
+        return end[4] - start[4], end[3] - start[3]
+
+    d_angle = {a: drip(a)[0] for a in range(4)}
+    d_vy    = {a: drip(a)[1] for a in range(4)}
+    # MAIN is the ONLY button that fights gravity...
+    assert d_vy[2] > 0.0, "MAIN must thrust up"
+    assert all(d_vy[a] < 0.0 for a in (0, 1, 3)), \
+        "everything else still falls"
+    # ...and 1 vs 3 spin in OPPOSITE directions (side thrusters)
+    assert d_angle[1] * d_angle[3] < 0.0
+    print("  physics: MAIN thrusts, LEFT/RIGHT spin opposite "
+          "ways — the names earn their words")
 
 
 if __name__ == "__main__":
     test_constants_mean_what_they_say()
+    test_engines_mean_what_their_names_say()
     test_world_contract()
     test_action_validation()
     test_error_habits()
@@ -217,4 +253,4 @@ if __name__ == "__main__":
     test_free_fall_flies_and_bills()
     test_render_mode_contract()
     print()
-    print("All 8 world checks verified.")
+    print("All 9 world checks verified.")

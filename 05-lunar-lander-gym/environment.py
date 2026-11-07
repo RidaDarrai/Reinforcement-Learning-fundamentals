@@ -78,13 +78,15 @@ THE SCORING (gym's own anatomy — the point of the switch)
     level arrival off-pad still reads "landed"; the same bill paid
     outside the wall reads "out_of_bounds".)
 
-ACTIONS — 4 discrete buttons, same ARGUMENT as 04, real physics:
+ACTIONS — 4 discrete buttons, GYM'S OWN semantics (verified against
+gymnasium's LunarLander-v3 source, pinned by a physics test):
     0 = IDLE   engines off — coast
-    1 = MAIN   main engine (thrusts along the body's up-axis, so a
+    1 = LEFT   left orientation engine (tilts and nudges; fires the
+               hull's LEFT thruster, spinning the body one way)
+    2 = MAIN   main engine (thrusts along the body's up-axis, so a
                tilted lander pushes SIDEWAYS too — real physics that
                04's turn-buttons had to fake)
-    2 = LEFT   left-side orientation engine (tilts and nudges)
-    3 = RIGHT  right-side orientation engine
+    3 = RIGHT  right orientation engine (opposite torque of 1)
 
 THE SOLVED BAR (the classic Gym one, and this repo's target):
     average return > +200 over any 20-episode window — the very bar
@@ -111,9 +113,9 @@ N_ACTIONS = 4      # discrete buttons the brain picks from
 
 ACTION_NAMES = {
     0: "IDLE",     # engines off — coast
-    1: "MAIN",     # main engine
-    2: "LEFT",     # left orientation engine
-    3: "RIGHT",    # right orientation engine
+    1: "LEFT",     # left orientation engine (gym's action 1)
+    2: "MAIN",     # main engine (gym's action 2)
+    3: "RIGHT",    # right orientation engine (gym's action 3)
 }
 
 # The wrapper decides the death FLAVOR with two named facts, both
@@ -316,8 +318,8 @@ if __name__ == "__main__":
 
     print()
     print("=== B: fire each engine once from the same spawn ===")
-    for label, action in (("IDLE ", 0), ("MAIN ", 1),
-                          ("LEFT ", 2), ("RIGHT", 3)):
+    for label, action in (("IDLE ", 0), ("LEFT ", 1),
+                          ("MAIN ", 2), ("RIGHT", 3)):
         lander = LunarLanderEnv(seed=7)
         lander.reset()
         state, reward, done, info = lander.step(action)
@@ -330,7 +332,7 @@ if __name__ == "__main__":
     lander.reset()
     ret = 0.0
     while True:
-        state, reward, done, info = lander.step(1)
+        state, reward, done, info = lander.step(2)
         ret += reward
         if done:
             break

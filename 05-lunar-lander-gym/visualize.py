@@ -77,11 +77,11 @@ C_OUT = {                   # how episodes end (rolling share)
 }
 ACTION_COLORS = {           # the actor's four possible winners
     0: "#9aa3ad",           # gray   — IDLE
-    1: "#f59e0b",           # orange — MAIN
-    2: "#3b82f6",           # blue   — LEFT
+    1: "#f59e0b",           # orange — LEFT
+    2: "#3b82f6",           # blue   — MAIN
     3: "#8b5cf6",           # violet — RIGHT
 }
-ACTION_LABELS = ("IDLE", "MAIN", "LEFT", "RIGHT")
+ACTION_LABELS = ("IDLE", "LEFT", "MAIN", "RIGHT")
 
 # Policy-slice resolution (cells per panel axis — 384 argmax calls
 # per panel across four panels is instant).

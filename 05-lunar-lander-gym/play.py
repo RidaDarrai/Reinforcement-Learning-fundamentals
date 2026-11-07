@@ -24,21 +24,30 @@ six channels, and this time they respect two new cockpit rules:
        visualize.py — the cockpit shows the flight MOVING.
 
 THE MANUAL (all of it on one screen):
-    R       restart the current attempt (fresh spawn)
-    S       toggle sample mode  GREEDY <-> SAMPLED
+    SPACE   cycle the pilot   HUMAN -> GREEDY -> SAMPLED
+            (the cockpit STARTS in HUMAN: you are the pilot)
+            HUMAN    = you fly it: hold the arrow keys, the physics
+                       runs LIVE at 50 ticks/s (gym's own clock) —
+                       UP = main engine burn, LEFT/RIGHT = the
+                       side thrusters, letting go = IDLE free fall.
+                       Doing nothing IS a choice, and it usually
+                       ends in smoke (the 04 lesson).
             GREEDY  = act_greedy: argmax of the policy — the exam
                       mode, deterministic, what "can it land?" means
             SAMPLED = act(): the dice the TRAINING policy rolls (the
-                      reference's own test.py flys sampled) — not the
-                      graduate's best self, just its honest shape
-    + / -   playback speed 0.5x .. 4x (04's speed ladder; 1.0x is
-            real time — gym steps at 50 ticks/s)
+                      reference's own test.py flies sampled) — not
+                      the graduate's best self, just its honest shape
+    S       shortcut: jump to GREEDY (from HUMAN) or toggle
+            GREEDY <-> SAMPLED
+    R       fresh attempt — a FRESH RANDOM landscape every time
+            (gym unseeded: new terrain shape, new spawn; no two
+            attempts are ever the same world)
+    + / -   speed 0.5x .. 4x (04's speed ladder; 1.0x is gym's
+            real-time 50 ticks/s — HUMAN flight obeys it too)
     1..6    toggle telemetry graphs (same as clicking the chips)
     mouse   click a chip to toggle its graph
     V       open visualize.py's charts (own process, like 04)
     ESC     close
-(no HUMAN mode this time: 04's hands-on cockpit was OUR hand-built
-world's toy; here the world is gym's and the brain is the show.)
 
 VISUAL DNA — GYM'S OWN COLORS
 -----------------------------
@@ -107,7 +116,8 @@ PLAYBACK_HZ = 50.0                  # gym steps at 50 ticks/s (its FPS):
 
 # Hot keys (named constants — the manual is pinned by tests):
 KEY_RESTART = pygame.K_r
-KEY_MODE    = pygame.K_s     # greedy <-> sampled
+KEY_MODE    = pygame.K_s     # S: to GREEDY / toggle GREEDY <-> SAMPLED
+KEY_MODES   = pygame.K_SPACE # SPACE: cycle HUMAN -> GREEDY -> SAMPLED
 KEY_CHARTS  = pygame.K_v
 KEY_QUIT    = pygame.K_ESCAPE
 KEY_SPEED_UP   = (pygame.K_EQUALS, pygame.K_PLUS, pygame.K_KP_PLUS)
@@ -116,6 +126,15 @@ KEY_PLOT_TOGGLES = (
     pygame.K_1, pygame.K_2, pygame.K_3,
     pygame.K_4, pygame.K_5, pygame.K_6,
 )   # key i toggles PLOT_KEYS[i]
+
+# THE PILOTS — cycled by SPACE; the cockpit STARTS the pilot you are:
+MODE_NAMES  = ("HUMAN", "GREEDY", "SAMPLED")
+MODE_START  = "HUMAN"
+
+# HUMAN's controls: held arrows, gym's real action numbers (the
+# ACTUAL engine semantics — 2 is the main engine, 1/3 the thrusters):
+HUMAN_KEYS = {"up": pygame.K_UP, "left": pygame.K_LEFT,
+              "right": pygame.K_RIGHT}
 
 SPEED_MULTS     = (0.5, 1.0, 2.0, 4.0)
 SPEED_DEFAULT_I = 1
@@ -134,6 +153,44 @@ HUD_LINES = (
     ("legs",     "legs {legs}"),
     ("banner",   "{banner}"),
 )
+
+
+def next_mode(mode):
+    """The SPACE cycle: HUMAN -> GREEDY -> SAMPLED -> HUMAN."""
+    if mode not in MODE_NAMES:
+        raise ValueError(f"unknown pilot mode {mode!r}: "
+                         f"use one of {MODE_NAMES}")
+    return MODE_NAMES[(MODE_NAMES.index(mode) + 1) % len(MODE_NAMES)]
+
+
+def human_action_from_held(pressed):
+    """HUMAN's one tick of control: held keys -> gym's action int.
+
+    Args: pressed — anything indexable by pygame key code with
+          truthy values (pygame.key.get_pressed()'s ScancodeWrapper,
+          or a plain dict — tests pass dicts, frameless).
+    Priority UP > LEFT > RIGHT (when panic hits, burn first):
+        UP held    -> 2 (MAIN engine: fight gravity)
+        LEFT held  -> 1 (left thruster)
+        RIGHT held -> 3 (right thruster)
+        nothing    -> 0 (IDLE free fall — a choice, and usually
+                    the wrong one)
+    """
+    if pressed[HUMAN_KEYS["up"]]:
+        return 2
+    if pressed[HUMAN_KEYS["left"]]:
+        return 1
+    if pressed[HUMAN_KEYS["right"]]:
+        return 3
+    return 0
+
+
+def hud_hint(mode, speed_i=1):
+    """The HUD's bottom help line — per pilot, the words pinned."""
+    if mode == "HUMAN":
+        return "FLY: hold UP burn / LEFT RIGHT spin"
+    return (f"playback {SPEED_MULTS[speed_i]:.1f}x"
+            f"   [SPACE] pilots")
 
 
 # ===============================================================
@@ -357,13 +414,39 @@ def ensure_trained():
 # ---------------------------------------------------------------
 # ONE EPISODE, COLLECTED (frameless; the window just plays it)
 # ---------------------------------------------------------------
+def row_for(state, world, mode, ret, banner, action):
+    """One flight record, from the world's CURRENT pose.
+
+    The single builder of HUD/telemetry rows — replay and LIVE
+    HUMAN flight both go through here, so the plot/lamp contract
+    has exactly one shape. Args: the 8-float state, the env (for
+    the tick counter), the policy label, the running return, the
+    current banner, and the action int being taken this tick.
+    """
+    return {
+        "attempt": 1, "tick": world.steps, "return": ret,
+        "mode": mode, "x": state[0], "y": state[1],
+        "vx": state[2], "vy": state[3],
+        "tilt": state[4] * 180.0 / 3.141592653589793,
+        "legs": f"L{state[6]:.0f}/R{state[7]:.0f}",
+        "legL": int(bool(state[6])),   # the sliding plots' two
+        "legR": int(bool(state[7])),   # rolling 0/1 contact lines
+        "action": int(action),         # the four button lamps
+        "banner": banner,
+    }
+
+
 def run_episode(agent, seed=0, sample=False, max_ticks=1000):
     """Fly ONE episode against the world; collect everything the
     window and the tests want.
 
     Args: agent  — the brain (greedy act_greedy vs act() by `sample`)
           seed   — the world's first-reset seed (this env instance
-                   is fresh here, so seed=seed replays exactly)
+                   is fresh here, so seed=seed replays exactly).
+                   seed=None = gym unseeded: a FRESH RANDOM world
+                   (new terrain shape, new spawn) — what the
+                   cockpit's attempts use after the fresh-landscape
+                   fix (R used to replay the same seeded episode).
           sample — False = greedy; True = the TRAINING dice
           max_ticks — a hard cap WELL inside the world's own
                    1,000-tick clock... no: this cap only exists so a
@@ -372,10 +455,8 @@ def run_episode(agent, seed=0, sample=False, max_ticks=1000):
 
     Returns (frames, hud_rows, outcome, return, ticks):
         frames   — list of gym's numpy frames (one per tick)
-        hud_rows — dicts holding what HUD_LINES render from, PLUS
-                   the numeric telemetry the sliding plots and the
-                   button lamps read (tilt in degrees, legL/legR
-                   flags as ints, the action int)
+        hud_rows — the row_for() records (tilt in degrees, leg
+                   flags as ints, the action int, banner text)
         outcome  — landed / crashed / out_of_bounds / timeout
     """
     mode = "SAMPLED" if sample else "GREEDY"
@@ -393,18 +474,7 @@ def run_episode(agent, seed=0, sample=False, max_ticks=1000):
                                     # the mode got lost — expected
                                     # rgb_array was pinned above)
         frames.append(frame)
-        legs = int(bool(state[6])) + int(bool(state[7]))
-        rows.append({
-            "attempt": 1, "tick": world.steps, "return": ret,
-            "mode": mode, "x": state[0], "y": state[1],
-            "vx": state[2], "vy": state[3],
-            "tilt": state[4] * 180.0 / 3.141592653589793,
-            "legs": f"L{state[6]:.0f}/R{state[7]:.0f}",
-            "legL": int(bool(state[6])),   # the sliding plots' two
-            "legR": int(bool(state[7])),   # rolling 0/1 contact lines
-            "action": int(action),         # the four button lamps
-            "banner": banner,
-        })
+        rows.append(row_for(state, world, mode, ret, banner, action))
         if done:
             banner = f"{info['outcome']}!"
             rows[-1]["banner"] = banner
@@ -478,8 +548,8 @@ def draw_hud(screen, row, attempt, speed_i):
         img = font(13).render(text, True, color)
         screen.blit(img, (FRAME_W + 10,
                           HUD_TOP + y_line * HUD_LINE_H))
-    img = font(13).render(f"playback {SPEED_MULTS[speed_i]:.1f}x   "
-                          f"[+/-] speed", True, GYM_GREY)
+    img = font(13).render(hud_hint(row.get("mode"), speed_i), True,
+                          GYM_GREY)
     screen.blit(img, (FRAME_W + 10, HUD_TOP + len(HUD_LINES)
                       * HUD_LINE_H))    # under the 9-line grid
 
@@ -583,8 +653,15 @@ def draw_lamps(screen, action):
 
 
 def draw(screen, frames, frame_i, rows, attempt, history, enabled,
-         speed_i):
-    """One full frame: gym's video + the cockpit column + verdict."""
+         speed_i, upto=None):
+    """One full frame: gym's video + the cockpit column + verdict.
+
+    Args: frames — the frame list to blit from (a replay's whole
+          episode, or HUMAN's single live frame holder); upto —
+          how many collected ticks the plots should show (defaults
+          to the replay position frame_i + 1; HUMAN passes its own
+          len(rows) because the history grows as it flies LIVE).
+    """
     screen.fill(GYM_BLACK)
     safe = min(frame_i, len(frames) - 1)
     blit = load_frames_for_pygame([frames[safe]])[0]
@@ -594,7 +671,8 @@ def draw(screen, frames, frame_i, rows, attempt, history, enabled,
     draw_column(screen)
     draw_hud(screen, row, attempt, speed_i)
     draw_chips(screen, enabled)
-    draw_plots(screen, history, safe + 1, enabled)
+    draw_plots(screen, history, upto if upto is not None else safe + 1,
+               enabled)
     draw_banner(screen, row)
     draw_lamps(screen, row["action"])
 
@@ -602,56 +680,113 @@ def draw(screen, frames, frame_i, rows, attempt, history, enabled,
 # ---------------------------------------------------------------
 # THE WINDOW (the only pygame-drawing part; tests use the pieces)
 # ---------------------------------------------------------------
+BANNER_TICKS = 45     # window-FPS ticks (~1.5 s) the verdict loiters
+                      # on screen before the next FRESH RANDOM world
+
+
 def main():
     pygame.init()
-    pygame.display.set_caption("05 lunar-lander-gym - TRAINED replay")
+    pygame.display.set_caption("05 lunar-lander-gym - the cockpit")
     screen = pygame.display.set_mode(WINDOW_SIZE)
     clock = pygame.time.Clock()
 
-    agent = ensure_trained()
-    mode_sample = False       # the S toggle: False = GREEDY
-    enabled = fresh_enabled() # the toggle chips' memory
+    agent = ensure_trained()          # the graduate (or quick course)
+    mode = MODE_START                 # SPACE cycles the three pilots
+    enabled = fresh_enabled()         # the toggle chips' memory
     speed_i = SPEED_DEFAULT_I
 
-    episode_seed = 0
-    frames, rows, outcome, ret, ticks = run_episode(
-        agent, seed=episode_seed, sample=mode_sample)
-    frame_i = 0
-    filled = 0                # ticks already poured into `history`
-    history = fresh_history()
     attempt = 1
-    budget = 0.0              # saved-up playback fraction (frames)
+    budget = 0.0          # saved-up time fraction (frames or ticks)
+    banner_hold = 0       # verdict-loiter ticks, then the next world
+    frames, rows = [], []
+    history = fresh_history()
+    frame_i, filled, outcome, ret, ticks = 0, 0, "", 0.0, 0
+    world = None          # HUMAN's LIVE env (the replays pre-collect)
+
+    def start_episode():
+        """The FRESH-LANDSCAPE contract: every attempt — manual R,
+        automatic advance, or a pilot switch — is a FRESH RANDOM
+        world (gym unseeded, seed=None: new terrain, new spawn).
+
+        The old cockpit seeded every attempt (seed=0, 1, 2...), so
+        R replayed the SAME episode and the worlds looked pinned.
+        That is the bug the user caught; None is the fix.
+        """
+        nonlocal frames, rows, history, frame_i, filled
+        nonlocal outcome, ret, ticks, world
+        if world is not None:            # a HUMAN flight may be live
+            world.close()
+            world = None
+        if mode == "HUMAN":
+            world = LunarLanderEnv(seed=None, render_mode="rgb_array")
+            state = world.reset()
+            ret = 0.0
+            rows = [row_for(state, world, mode, ret, "", 0)]
+            frames = [world.render()]    # the single LIVE frame slot
+            history = fresh_history()
+            fill_history(history, rows[0])
+            filled = len(rows)           # everything collected so far
+            frame_i = 0                  # frames[0] shows the pose
+        else:
+            frames, rows, outcome, ret, ticks = run_episode(
+                agent, seed=None, sample=(mode == "SAMPLED"))
+            frame_i, filled, history = 0, 0, fresh_history()
+
+    start_episode()
 
     running = True
     while running:
         elapsed = clock.tick(FPS)
 
-        # --- a fresh episode when the replay ran out -------------
-        if frame_i >= len(frames):
-            episode_seed += 1
-            frames, rows, outcome, ret, ticks = run_episode(
-                agent, seed=episode_seed, sample=mode_sample)
-            frame_i = 0
-            filled = 0
-            history = fresh_history()
-            attempt += 1
+        # --- verdict loiter, then the next FRESH RANDOM world ----
+        if banner_hold > 0:
+            banner_hold -= 1
+            if banner_hold == 0:
+                attempt += 1
+                start_episode()
 
-        # --- the playback clock: real time at 1.0x ----------------
-        rate = PLAYBACK_HZ * SPEED_MULTS[speed_i]
-        budget += elapsed * rate / 1000.0
-        advance = int(budget)
-        budget -= advance
-        frame_i = min(frame_i + advance, len(frames) - 1)
+        elif mode == "HUMAN":
+            # --- LIVE physics: YOUR held keys fly this tick -------
+            rate = PLAYBACK_HZ * SPEED_MULTS[speed_i]
+            budget += elapsed * rate / 1000.0
+            steps = int(budget)
+            budget -= steps
+            for _ in range(steps):
+                action = human_action_from_held(
+                    pygame.key.get_pressed())
+                state, reward, done, info = world.step(action)
+                ret += reward
+                row = row_for(state, world, mode, ret, "", action)
+                rows.append(row)
+                fill_history(history, row)
+                frames[0] = world.render()   # the live blit target
+                if done:
+                    row["banner"] = f"{info['outcome']}!"
+                    outcome = info["outcome"]
+                    banner_hold = BANNER_TICKS
+                    break
 
-        # --- SLIDING telemetry: pour the played ticks into the
-        #     channels (skipped ticks pour too, at 2x/4x) ---------
-        while filled < frame_i and filled < len(rows):
-            fill_history(history, rows[filled])
-            filled += 1
+        else:
+            # --- the played-back brain episode --------------------
+            if frame_i >= len(frames) - 1:
+                banner_hold = BANNER_TICKS   # showed it all
+            else:
+                rate = PLAYBACK_HZ * SPEED_MULTS[speed_i]
+                budget += elapsed * rate / 1000.0
+                advance = int(budget)
+                budget -= advance
+                frame_i = min(frame_i + advance, len(frames) - 1)
+
+            # pour the PLAYED ticks into the sliding channels
+            # (skipped ticks pour too, at 2x/4x)
+            while filled < frame_i and filled < len(rows):
+                fill_history(history, rows[filled])
+                filled += 1
 
         # --- paint: gym's world under our instrument column ------
         draw(screen, frames, frame_i, rows, attempt, history,
-             enabled, speed_i)
+             enabled, speed_i,
+             upto=len(rows) if mode == "HUMAN" else None)
         pygame.display.flip()
 
         # --- events ----------------------------------------------
@@ -662,16 +797,26 @@ def main():
                 if event.key == KEY_QUIT:
                     running = False
                 elif event.key == KEY_RESTART:
-                    frames, rows, outcome, ret, ticks = run_episode(
-                        agent, seed=episode_seed, sample=mode_sample)
-                    frame_i, filled = 0, 0
-                    history = fresh_history()
-                elif event.key == KEY_MODE:
-                    mode_sample = not mode_sample
-                    frames, rows, outcome, ret, ticks = run_episode(
-                        agent, seed=episode_seed, sample=mode_sample)
-                    frame_i, filled = 0, 0
-                    history = fresh_history()
+                    attempt += 1
+                    banner_hold = 0
+                    budget = 0.0
+                    start_episode()
+                elif event.key == KEY_MODES:      # SPACE: the pilots
+                    mode = next_mode(mode)
+                    attempt += 1
+                    banner_hold = 0
+                    budget = 0.0
+                    start_episode()
+                elif event.key == KEY_MODE:       # S: brain pilots
+                    # from HUMAN, first S lands you in GREEDY so a
+                    # pilot can always bail back to the graduate
+                    mode = ("GREEDY" if mode == "HUMAN" else
+                            "SAMPLED" if mode == "GREEDY" else
+                            "GREEDY")
+                    attempt += 1
+                    banner_hold = 0
+                    budget = 0.0
+                    start_episode()
                 elif event.key in KEY_SPEED_UP:
                     speed_i = min(speed_i + 1, len(SPEED_MULTS) - 1)
                 elif event.key in KEY_SPEED_DOWN:
@@ -689,6 +834,8 @@ def main():
                 if channel is not None:
                     toggle_plot(enabled, channel)
 
+    if world is not None:
+        world.close()
     pygame.quit()
 
 
